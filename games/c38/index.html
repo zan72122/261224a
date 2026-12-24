@@ -771,4 +771,88 @@ function frame(now){
 window.addEventListener("resize",resize);
 resize();
 requestAnimationFrame(frame);
-</script></body></html>
+</script><script>
+// Lyria BGM add-only module for 261224-c38 (Carbon design 2026-12-24).
+// Own AudioContext + gain chain; never touches the game's existing audio.
+// Params: START=0.6 END=166.6 XFADE=4.0 PERIOD=162 BASE=0.1585 (-16.0dB) FADEIN=2.5 DELAY=0.2
+(function(){
+  var START=0.60, END=166.60, XFADE=4.00;
+  var L=END-START, PERIOD=L-XFADE;
+  var BASE=0.1585, START_DELAY=0.20, FADEIN=2.50;
+  var ctx=null, buffer=null, master=null;
+  var started=false, nextSlotTime=0, slotCount=0, schedTimer=null;
+  var N=257, cosCurve=new Float32Array(N), sinCurve=new Float32Array(N);
+  for(var i=0;i<N;i++){ var u=i/(N-1); cosCurve[i]=Math.cos(Math.PI/2*u); sinCurve[i]=Math.sin(Math.PI/2*u); }
+  function makeSlot(when, first){
+    var src=ctx.createBufferSource(); src.buffer=buffer;
+    var g=ctx.createGain();
+    src.connect(g); g.connect(master);
+    src.start(when, START, L+0.05);
+    src.stop(when+L+0.1);
+    if(first){ g.gain.setValueAtTime(1, when); }
+    else{ g.gain.setValueCurveAtTime(sinCurve, when, XFADE); }
+    g.gain.setValueAtTime(1, when+PERIOD);
+    g.gain.setValueCurveAtTime(cosCurve, when+PERIOD, XFADE);
+  }
+  function scheduler(){
+    if(!ctx||!buffer) return;
+    while(nextSlotTime < ctx.currentTime + 1.0){
+      makeSlot(nextSlotTime, slotCount===0);
+      slotCount++;
+      nextSlotTime += PERIOD;
+    }
+  }
+  var suspendTimer=null;
+  document.addEventListener('visibilitychange', function(){
+    if(!started||!ctx) return;
+    if(document.visibilityState==='hidden'){
+      var t=ctx.currentTime;
+      master.gain.cancelScheduledValues(t);
+      master.gain.setValueAtTime(master.gain.value, t);
+      master.gain.linearRampToValueAtTime(0, t+0.250);
+      if(suspendTimer) clearTimeout(suspendTimer);
+      suspendTimer=setTimeout(function(){ if(ctx) ctx.suspend(); }, 260);
+    }else{
+      if(suspendTimer){ clearTimeout(suspendTimer); suspendTimer=null; }
+      if(ctx.state!=='running'){ ctx.resume(); }
+      scheduler();
+      var t2=ctx.currentTime;
+      master.gain.cancelScheduledValues(t2);
+      master.gain.setValueAtTime(master.gain.value, t2);
+      master.gain.linearRampToValueAtTime(BASE, t2+0.800);
+    }
+  });
+  function begin(){
+    if(started) return; started=true;
+    var startAt=ctx.currentTime+START_DELAY;
+    master.gain.setValueAtTime(0, startAt);
+    master.gain.linearRampToValueAtTime(BASE, startAt+FADEIN);
+    nextSlotTime=startAt;
+    scheduler();
+    schedTimer=setInterval(scheduler, 250);
+    window.__lyriaBgm={playing:true, ctx:ctx, duration:buffer.duration};
+  }
+  function unlock(){
+    try{
+      var AC=window.AudioContext||window.webkitAudioContext; if(!AC) return;
+      if(!ctx){
+        ctx=new AC();
+        master=ctx.createGain(); master.gain.value=0;
+        master.connect(ctx.destination);
+        fetch('bgm_main.mp3').then(function(r){return r.arrayBuffer();}).then(function(ab){
+          return ctx.decodeAudioData(ab);
+        }).then(function(buf){
+          buffer=buf;
+          if(ctx.state==='running') begin();
+        }).catch(function(e){ window.__lyriaBgm={playing:false,error:String(e)}; });
+      }
+      if(ctx.state!=='running'){ ctx.resume(); }
+      if(buffer && ctx.state==='running') begin();
+    }catch(e){ window.__lyriaBgm={playing:false,error:String(e)}; }
+  }
+  document.addEventListener('pointerdown', unlock, {passive:true});
+  document.addEventListener('touchend', unlock, {passive:true});
+  document.addEventListener('click', unlock, {passive:true});
+})();
+</script>
+</body></html>
