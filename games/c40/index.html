@@ -695,5 +695,64 @@ requestAnimationFrame(frame);
 })();
 
 </script>
+<script>
+// Codex (Astra) procedural SFX add-only module for 261224a-c40 (2026-12-25).
+// Own AudioContext; never touches the game's existing audio code.
+// Triggers (read-only polling of game state): remaining() becomes 1 -> sfx_last_one.wav;
+// celebrateT rises from 0 -> sfx_kusudama.wav.
+(function(){
+  var FILES={lastOne:'sfx_last_one.wav', kusudama:'sfx_kusudama.wav'};
+  var ctx=null, buffers={}, disabled=false, ready=false;
+  var prevRemaining=-1, prevCelebrate=0, lastOnePlayedFor=-1;
+  window.__codexSfx={loaded:false, playedLastOne:0, playedKusudama:0};
+  function load(){
+    var names=Object.keys(FILES), done=0;
+    names.forEach(function(k){
+      fetch(FILES[k]).then(function(r){ if(!r.ok) throw new Error('http '+r.status); return r.arrayBuffer(); })
+      .then(function(ab){ return ctx.decodeAudioData(ab); })
+      .then(function(buf){ buffers[k]=buf; done++; if(done===names.length){ ready=true; window.__codexSfx.loaded=true; } })
+      .catch(function(e){ try{ console.warn('[codex-sfx] load failed '+k+': '+String(e)); }catch(_){} });
+    });
+  }
+  function play(k){
+    if(!ready||!ctx||disabled) return;
+    try{
+      if(ctx.state!=='running') ctx.resume();
+      var src=ctx.createBufferSource(); src.buffer=buffers[k];
+      var g=ctx.createGain(); g.gain.value=0.9;
+      src.connect(g); g.connect(ctx.destination);
+      src.start();
+      if(k==='lastOne') window.__codexSfx.playedLastOne++;
+      if(k==='kusudama') window.__codexSfx.playedKusudama++;
+    }catch(e){}
+  }
+  function poll(){
+    if(disabled) return;
+    try{
+      if(typeof remaining==='function'){
+        var r=remaining();
+        if(r===1 && prevRemaining!==1){ play('lastOne'); }
+        prevRemaining=r;
+      }
+      var cT=(typeof celebrateT==='number')?celebrateT:0;
+      if(cT>0 && prevCelebrate===0){ play('kusudama'); }
+      prevCelebrate=cT;
+    }catch(e){}
+  }
+  function unlock(){
+    if(disabled) return;
+    try{
+      var AC=window.AudioContext||window.webkitAudioContext; if(!AC) return;
+      if(!ctx){ ctx=new AC(); load(); }
+      if(ctx.state!=='running') ctx.resume();
+    }catch(e){ disabled=true; }
+  }
+  document.addEventListener('pointerdown', unlock, {passive:true});
+  document.addEventListener('touchend', unlock, {passive:true});
+  document.addEventListener('click', unlock, {passive:true});
+  setInterval(poll, 100);
+})();
+
+</script>
 </body>
 </html>
